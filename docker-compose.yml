@@ -1,0 +1,84 @@
+services:
+  # Processing Service - Main API for storing and serving transcriptions
+  processing:
+    build:
+      context: ./services/processing
+      dockerfile: Dockerfile
+    container_name: processing-service
+    ports:
+      - "8000:8000"
+    environment:
+      - SERVICE_NAME=processing
+      - HOST=0.0.0.0
+      - PORT=8000
+      - LOG_LEVEL=INFO
+      - DATABASE_URL=sqlite+aiosqlite:///./data/meetings.db
+      - LLM_PROVIDER=${LLM_PROVIDER:-openai}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - LLM_MODEL=${LLM_MODEL:-gpt-4}
+      - AUTO_SUMMARIZE_ON_END=true
+    volumes:
+      - ./data/processing:/app/data
+      - ./shared:/app/shared
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Transcriber Service - Whisper-based transcription
+  transcriber:
+    build:
+      context: ./services/transcriber
+      dockerfile: Dockerfile
+    container_name: transcriber-service
+    ports:
+      - "8001:8001"
+    environment:
+      - SERVICE_NAME=transcriber
+      - HOST=0.0.0.0
+      - PORT=8001
+      - LOG_LEVEL=INFO
+      - WHISPER_MODEL=${WHISPER_MODEL:-base}
+      - WHISPER_DEVICE=${WHISPER_DEVICE:-cpu}
+      - WHISPER_LANGUAGE=${WHISPER_LANGUAGE:-en}
+      - PROCESSING_SERVICE_URL=http://processing:8000
+      - MAX_CONCURRENT_TRANSCRIPTIONS=4
+    volumes:
+      - ./data/transcriber:/app/data
+      - ./shared:/app/shared
+    networks:
+      - app-network
+    depends_on:
+      - processing
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s  # Longer start period for model loading
+
+  # Optional: Redis for async processing (if needed)
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: redis
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - app-network
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 3
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  processing-data:
+  transcriber-data:
